@@ -32,6 +32,9 @@
 #include <base/files/file_util.h>
 #include <base/logging.h>
 #include <base/strings/string_split.h>
+#ifdef __ANDROID__
+#include <android-base/properties.h>
+#endif
 
 #include "update_engine/common/action_processor.h"
 #include "update_engine/common/boot_control_interface.h"
@@ -218,7 +221,13 @@ bool PostinstallRunnerAction::MountPartition(
 
   LOG(INFO) << source_path << " has been mounted R/W " << mount_count << " times.";
 
-  if (mount_count > 0) {
+  // Virtual A/B with compression serves the target partitions through
+  // snapuserd/dm-user, which rejects writes. Mounting the new system R/W for
+  // the backuptool scripts then fails (and kills the snapshot handler, which
+  // breaks the regular postinstall mount too), so skip them in that case.
+  const bool vabc = android::base::GetBoolProperty("ro.virtual_ab.compression.enabled", false);
+
+  if (mount_count > 0 && !vabc) {
     if (!utils::SetBlockDeviceReadOnly(mountable_device, false)) {
       LOG(ERROR) << "Error marking the device " << mountable_device << " writeable.";
       return false;
@@ -246,7 +255,7 @@ bool PostinstallRunnerAction::MountPartition(
       return false;
     }
   } else {
-    LOG(INFO) << "Skipping backuptool scripts";
+    LOG(INFO) << "Skipping backuptool scripts" << (vabc ? " (virtual A/B compression)" : "");
   }
 
   utils::UnmountFilesystem(fs_mount_dir_);
